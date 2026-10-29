@@ -85,13 +85,15 @@ $hooks = @(
 	@(0x1125463B, 'disband own 1'), @(0x11245849, 'disband own 2'), @(0x11245B29, 'disband own 3'), @(0x111EDD85, 'disband own 4'),
 	@(0x105B60F1, 'pop apply'), @(0x107AF109, 'node guard 1a'), @(0x107AF941, 'node guard 1b'), @(0x107B06C5, 'node guard 2a'),
 	@(0x107B0EED, 'node guard 2b'), @(0x107B1CDF, 'node guard 3a'), @(0x107B2506, 'node guard 3b'))
-# the desync fixes: this mod's on the original, the 8-player mod's own (in .s2mp) on top of it
+# the desync fixes: this mod's on the original, the 8-player mod's own (in .s2mp) on top of it; the FP pin per frame
+# sits at the session update 10EF9A20 in this mod (since build 0.26), at the frame call 100B190C in the 8-player mod v1.13
 $desync = @(
-	@(0x100B190C, 'frame fp pin'), @(0x10227D40, 'tick fp pin'), @(0x10EE9A71, 'battle no-kick'), @(0x10EF9A87, 'report no-kick'),
+	@(0x10227D40, 'tick fp pin'), @(0x10EE9A71, 'battle no-kick'), @(0x10EF9A87, 'report no-kick'),
 	@(0x10F05914, 'auto resync'), @(0x10F10E2D, 'forced resync'))
 $on8p = $secs.ContainsKey('.s2mp')
 # standalone only, with no counterpart in the 8-player mod
-if (-not $on8p) { $hooks += $desync + @(@(0x10EF9AC1, 'log host kick'), @(0x10EF9AD1, 'log leave'), @(0x10703EA0, 'campaign tick pin')) }
+if (-not $on8p) { $hooks += $desync + @(@(0x10EF9A20, 'session fp pin'), @(0x10EF9AC1, 'log host kick'), @(0x10EF9AD1, 'log leave'), @(0x10703EA0, 'campaign tick pin')) }
+else { $desync += ,@(0x100B190C, 'frame fp pin') }
 # a diagnostics build (install.ps1 -Diagnostics): the exit catcher (no hooks of its own: it rewrites the import table
 # at run time); a bug hunt's log points would be added here
 $diag = [BitConverter]::ToString($fileSec).Contains([BitConverter]::ToString([Text.Encoding]::ASCII.GetBytes('DIAG exit catcher installed')))
@@ -122,9 +124,10 @@ $endTurn = Mem 0x1111E8BF 12
 "end turn faction   : {0}" -f (Hex $endTurn)
 if ((Hex $endTurn) -ne '8B 81 B0 00 00 00 90 90 90 90 90 90') { $ok = $false }
 # the mod's data from DataFloor 11CB1C00 (group state, log flags, pathfinder state, the save's group, the attack
-# table, the top display's state, the crash log, the node guard's count; above the 8-player mod's, which ends at 11CB1910 in v1.11 / v1.12 and
-# 11CB1964 in v1.13): mapped, inside .data, zero
+# table, the top display's state, the crash log, the node guard's count; standalone also the DESYNC lines' rate limit;
+# above the 8-player mod's, which ends at 11CB1910 in v1.11 / v1.12 and 11CB1964 in v1.13): mapped, inside .data, zero
 $floor = 0x11CB1C00; $need = 0x2AC
+if (-not $on8p) { $need = 0x2BC }
 $dataEnd = [int64]$secs['.data'].Va + $secs['.data'].Size
 $data = Mem $floor $need
 $nonzero = @($data | Where-Object { $_ -ne 0 }).Count

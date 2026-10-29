@@ -43,10 +43,10 @@ Everyone must end up with the same hash, or they can't join each other. The inst
 
 | Installed on, turn mode | `empire.retail.dll` SHA-256 |
 |---|---|
-| the original game, hybrid | `F2F3AFFDCD060A62F8D6EC2ADB4FCA80C002205A7E5CF59B1696B04CAC4E3A85` |
-| the 8-player co-op mod v1.13, hybrid | `51516B683845199C6348BB041A7760AF42660023D3A78103AC28899AA80934A6` |
-| the original game, simultaneous | `65E51E728DA1E4C6494F4C3E2B4393B1D1061CE8EB4F016B60D2AE2DA4646273` |
-| the 8-player co-op mod v1.13, simultaneous | `AC525C3CE0AA298A549BA8388A938EAAFF845BA68FA7F4A7406785FB4F3477E2` |
+| the original game, hybrid | `9999B6D6A2998B23D271F1DCB5547A91C2DDC4A2C3A5CB8B1ED5AB70E809CD90` |
+| the 8-player co-op mod v1.13, hybrid | `BBBCFA5C96B38E9F7F035CBDD8BE93B32A86FED7B0507C2733CA52979F76D645` |
+| the original game, simultaneous | `8ABE1EF810DCF6F8B1C2D96E8EE845601E87AE86310367910D02DC7EC22E257A` |
+| the 8-player co-op mod v1.13, simultaneous | `5C24247BC456F89BCA9044A695DF3059183E863B6CCD16BADCA45AED78323A63` |
 
 With another version of the 8-player mod the hash is different; it only has to be the same for everyone.
 

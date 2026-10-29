@@ -255,7 +255,7 @@ public static class SharedTurnsPatcher {
 	// Log(id, a1, a2) is stdcall (ret 0Ch) and keeps every register and the flags, so it can be called anywhere;
 	// %f in the event text prints a faction's key ([faction+51Ch] -> engine string: +0 length, +8 wchar_t*; 0 when
 	// dead, FUN_105ecef0), %d a number, %b a bool's low byte, taking a1 then a2.
-	const string LogBuildTag = "shared turns 0.25 (milestones 1, 2 and 3, milestone 4 part 1, turn modes hybrid / simultaneous, no battle with a target that moved away, members handed to the AI end, the clans of a shared turn at the top of the screen, a member's retreat from a siege, a member disbands only its own agents, a member's order held by a popup with its own pathfinder, no crash at a settlement without a map node, 8-player mod v1.13, fixes 2-6, 4b and 6b, recruitment cards for members, the group kept in the save, desync fixes, battle / access / pending / diplomacy / attack / message / resume / hud / path log, crash log with 48 stack entries)";
+	const string LogBuildTag = "shared turns 0.26 (milestones 1, 2 and 3, milestone 4 part 1, turn modes hybrid / simultaneous, no battle with a target that moved away, members handed to the AI end, the clans of a shared turn at the top of the screen, a member's retreat from a siege, a member disbands only its own agents, a member's order held by a popup with its own pathfinder, no crash at a settlement without a map node, 8-player mod v1.13, fixes 2-6, 4b and 6b, recruitment cards for members, the group kept in the save, desync fixes (FP pin at the session update, DESYNC lines at most every 10 s), battle / access / pending / diplomacy / attack / message / resume / hud / path log, crash log with 48 stack entries)";
 	const uint UiGlobal = 0x11BC8FE4;          // ui; [ui+A98h] model, [model+8] campaign, [model+B0h] local faction
 	const uint LogOpenedVa = DataFloor + 0x54;      // 1 once this process has moved the previous log to .old
 	const uint LogCloseWaitVa = DataFloor + 0x58;   // 1 once "lead's end turn waits" is logged for the running group
@@ -292,8 +292,8 @@ public static class SharedTurnsPatcher {
 		"BATTLE state %d -> %d",                                            // 23
 		"BATTLE ready from %f, choice %d",                                  // 24
 		// 25..31: the desync fixes, standalone builds only (with the 8-player mod its own routines run instead)
-		"!DESYNC detected here during a battle: no kick (mod)",             // 25
-		"!DESYNC detected here outside a battle: campaign resync, else the vanilla kick",   // 26
+		"!DESYNC detected here during a battle: no kick (mod); %d detections since the last such line (this one included; at most one line every 10 s)",   // 25
+		"!DESYNC detected here outside a battle: campaign resync, else the vanilla kick; %d detections since the last such line (this one included; at most one line every 10 s)",   // 26
 		"!DESYNC the host drops reported player %d (vanilla kick)",         // 27
 		"!DESYNC this PC was reported: it leaves (vanilla kick)",           // 28
 		"!RESYNC started, auto-accepted",                                   // 29
@@ -4852,10 +4852,15 @@ public static class SharedTurnsPatcher {
 	// floating-point modes itself (the only FLDCW/LDMXCSR in it are float->int helpers that restore the previous mode,
 	// and CRT internals), and TBB copies the main thread's modes to its workers. So anything that changes them on one
 	// PC (overlays, anti-virus hooks, drivers, code run on alt-tab) makes that PC's simulation drift. Fix: load the
-	// MSVC defaults (x87 control 027Fh: 53-bit precision, round to nearest, exceptions masked; MXCSR 1F80h) at the
-	// start of each frame's game update and of each battle tick. Where nothing changed them this does nothing.
-	const uint FrameUpdateCall = 0x100B190C;   // main frame: call FUN_10f36680 (multiplayer update), first game logic
-	const uint MultiplayerUpdate = 0x10F36680;
+	// MSVC defaults (x87 control 027Fh: 53-bit precision, round to nearest, exceptions masked; MXCSR 1F80h) at every
+	// session update, campaign tick and battle tick. Where nothing changed them this does nothing.
+	// The session update: FUN_10ef9a20 (fastcall session, the sync-check kick loop below) is called by both session
+	// updates, FUN_10f03e80 (10F03F84) and the running game's FUN_10f2cb00 (10F2CB45), every update in every mode
+	// (lobby, campaign map, battle, loading screens). Up to build 0.25 this pin sat at the call 100B190C (FUN_100b1810,
+	// vtable 115AAA9C slot 3), which runs in one other mode only (build 0.15: not on the campaign map); the 8-player
+	// mod v1.14 found the same and moved its per-frame code to this entry.
+	const uint SessionCheckAt = 0x10EF9A20;    // FUN_10ef9a20 entry: sub esp,34h / push ebx / mov ebx,ecx (6 bytes)
+	const uint SessionCheckResume = 0x10EF9A26;
 	const uint BattleTickAt = 0x10227D40;      // battle tick (vtable slot 33): push [esp+8] / mov ecx,[esp+10h]
 	const uint BattleTickResume = 0x10227D48;
 
@@ -4868,12 +4873,15 @@ public static class SharedTurnsPatcher {
 		a.Raw(0x83, 0xC4, 0x04);                          // add esp,4
 	}
 
-	static uint EmitFramePin(Asm a) {
-		// replaces "call FUN_10f36680" (ecx = its this): the modes, then tail-call the original. Build 0.15 showed this
-		// call doesn't run on the campaign map (its first-run log line never came), so the campaign tick pins too.
+	static uint EmitSessionPin(Asm a) {
+		// jumped to from FUN_10ef9a20's entry (ecx = session, [esp] = its return address; the flags are dead at a
+		// function entry): the modes, then the replaced prologue
 		uint at = a.Here;
 		EmitPinFloatModes(a);
-		a.Jmp(MultiplayerUpdate);
+		a.Raw(0x83, 0xEC, 0x34);                          // sub esp,34h             (replaced)
+		a.Raw(0x53);                                      // push ebx                (replaced)
+		a.Raw(0x8B, 0xD9);                                // mov ebx,ecx             (replaced)
+		a.Jmp(SessionCheckResume);
 		return at;
 	}
 
@@ -4914,16 +4922,50 @@ public static class SharedTurnsPatcher {
 	const uint ReportKickResume = 0x10EF9A8D;
 	const uint ReportKickSkip = 0x10EF9B29;
 
+	// The DESYNC lines 25 / 26: at most one per DesyncLogMs each, with the detections since the last one (this one
+	// included). The 8-player mod v1.14 found its desync lines repeated with every sync check (about 3 a second, one
+	// tester log held 38,000 copies); whether FUN_10ee9a50 itself runs again with each check while a battle stays out of
+	// sync is unproven. The first detection is always logged. GetTickCount only times the log, never the game.
+	const uint DesyncLogVa = NodeGuardCountVa + 4;   // +00 line 25: GetTickCount of its last line (0 = none yet; odd
+	                                                 // otherwise), +04 detections since; +08 / +0C line 26 the same
+	const uint DesyncLogLastDword = DesyncLogVa + 0x0C;
+	const int DesyncLogMs = 10000;
+	const uint GetTickCountIat = 0x115A1274;
+
+	static void EmitDesyncLog(Asm a, uint log, int id, uint lastVa) {
+		// keeps every register; changes the flags
+		string tag = "desynclog" + id;
+		a.Raw(0x60);                                      // pushad
+		EmitGroupPtr(a, 3, lastVa);                       // ebx = &last
+		a.Raw(0xFF, 0x43, 0x04);                          // inc dword ptr [ebx+4]   (detections)
+		a.Raw(0xFF, 0x93); D32(a, unchecked((int)(GetTickCountIat - lastVa)));   // call [ebx+GetTickCount] (eax = now)
+		a.Raw(0x83, 0x3B, 0x00);                          // cmp dword ptr [ebx],0   (no line yet)
+		a.J8(0x74, tag + "_log");                         // je log
+		a.Raw(0x8B, 0xC8);                                // mov ecx,eax
+		a.Raw(0x2B, 0x0B);                                // sub ecx,[ebx]           (ms since the last line)
+		a.Raw(0x81, 0xF9); D32(a, DesyncLogMs);           // cmp ecx,DesyncLogMs
+		a.J8(0x72, tag + "_skip");                        // jb skip
+		a.Mark(tag + "_log");
+		a.Raw(0x83, 0xC8, 0x01);                          // or eax,1                (never 0)
+		a.Raw(0x89, 0x03);                                // mov [ebx],eax
+		a.Raw(0x6A, 0x00);                                // push 0                  (a2)
+		a.Raw(0xFF, 0x73, 0x04);                          // push dword ptr [ebx+4]  (a1: detections)
+		a.Raw(0xC7, 0x43, 0x04, 0x00, 0x00, 0x00, 0x00);  // mov dword ptr [ebx+4],0
+		CallLog(a, log, id);
+		a.Mark(tag + "_skip");
+		a.Raw(0x61);                                      // popad
+	}
+
 	static uint EmitBattleNoKick(Asm a, uint log) {
+		// edi = session+4 (FUN_10ee9a50's this); the flags are dead here and at both resume points
 		uint at = a.Here;
-		a.Raw(0x6A, 0x00, 0x6A, 0x00);                    // push 0 / push 0
 		a.Raw(0x83, 0xBF, 0xCC, 0x96, 0x05, 0x00, 0x00);  // cmp dword ptr [edi+596CCh],0   (battle running?)
 		a.J32("skip", 0x0F, 0x85);                        // jne -> no kick
-		CallLog(a, log, LogDesyncOther);
+		EmitDesyncLog(a, log, LogDesyncOther, DesyncLogVa + 8);
 		a.Raw(0x8B, 0x8F, 0x74, 0xBE, 0x02, 0x00);        // mov ecx,[edi+2BE74h]          (replaced instruction)
 		a.Jmp(DesyncKickResume);
 		a.Mark("skip");
-		CallLog(a, log, LogDesyncBattle);
+		EmitDesyncLog(a, log, LogDesyncBattle, DesyncLogVa);
 		a.Jmp(DesyncKickSkip);
 		a.Resolve();
 		return at;
@@ -5017,7 +5059,9 @@ public static class SharedTurnsPatcher {
 	//     with value 2 ("force");
 	//   - every PC, the host included, that receives a "force" while idle starts a resync exactly as on a detected
 	//     desync (FUN_10f058d0: popup + the auto-accept above), then the message counts as a normal accept.
-	// FUN_10f058d0 still requires the campaign map, so the key does nothing in battles or the front end.
+	// FUN_10f058d0 tests only game state 3 (FUN_10ef1b40([session+596F0h]), which a hosted lobby has too), the busy
+	// flag (vfunc 84h of session+8) and an idle resync: no campaign or battle test (the 8-player mod v1.14 found this).
+	// A force arriving in the lobby or a battle could start one there; nothing sends it since build 0.17.
 	const uint ResyncAnswerCall = 0x10F10E2D;  // message 0xAC: call FUN_10efa140(resync; session, is_local, accept)
 	const uint ResyncAnswer = 0x10EFA140;
 	const uint StartResync = 0x10F058D0;       // thiscall(resync; session) ret 4
@@ -5044,7 +5088,9 @@ public static class SharedTurnsPatcher {
 	static void ApplyDesyncFixes(Asm s, uint log) {
 		ExpectBytes(SaveScreenLocaleCategory, 0x6A, 0x00, 0xE8);
 		PutBytes(SaveScreenLocaleCategory + 1, new byte[] { 0x05 });
-		RedirectCall(FrameUpdateCall, MultiplayerUpdate, Sym("FramePin", EmitFramePin(s)));
+		ReserveDataDword(DesyncLogLastDword);
+		ExpectBytes(SessionCheckAt, 0x83, 0xEC, 0x34, 0x53, 0x8B, 0xD9);
+		PutJmp(SessionCheckAt, Sym("SessionPin", EmitSessionPin(s)), 6);
 		ExpectBytes(CampaignTick, 0xB8, 0x90, 0x50, 0x00, 0x00, 0xE8, 0x06, 0x83, 0xDF, 0x00);
 		PutJmp(CampaignTick, Sym("TickPin", EmitTickPin(s)), 10);
 		ExpectBytes(BattleTickAt, 0xFF, 0x74, 0x24, 0x08, 0x8B, 0x4C, 0x24, 0x10);

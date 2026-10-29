@@ -23,7 +23,8 @@ The short checklist is in `README.md` ("Test plan"); this file has the details.
     / `PENDING pop`), a negotiation starts or war is declared (`DIPLOMACY ...`), the game checks whether an army may
     enter foreign land (`ACCESS ...`), a queued move carries on at the end of the turn (`END_MOVES ...`), or a battle
     starts and moves on (`BATTLE ...`), or a desync or resync happens (`DESYNC` / `RESYNC`, only without
-    the 8-player mod: with it, that mod's own desync handling runs and isn't logged). `CLICK` lines (an order given on the map) and `HUD` lines (the display at the top of the screen set up for a shared
+    the 8-player mod: with it, that mod's own desync handling runs and isn't logged; since 0.26 at most one `DESYNC
+    detected` line of each kind every 10 seconds, with the number of detections since the last one). `CLICK` lines (an order given on the map) and `HUD` lines (the display at the top of the screen set up for a shared
     turn) appear only on the PC where it happened, and `MESSAGE` lines may differ between PCs; every other line should be the same on every PC. Each new game start moves the previous log to
     `shared_turns.log.old`, so **copy it before starting the game a second time** after a problem.
   - Since build 0.23 `shared_turns.log` also records where the game crashed: `EXCEPTION code ... at ...` and
