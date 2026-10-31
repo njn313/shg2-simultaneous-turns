@@ -255,7 +255,7 @@ public static class SharedTurnsPatcher {
 	// Log(id, a1, a2) is stdcall (ret 0Ch) and keeps every register and the flags, so it can be called anywhere;
 	// %f in the event text prints a faction's key ([faction+51Ch] -> engine string: +0 length, +8 wchar_t*; 0 when
 	// dead, FUN_105ecef0), %d a number, %b a bool's low byte, taking a1 then a2.
-	const string LogBuildTag = "shared turns 0.25 (milestones 1, 2 and 3, milestone 4 part 1, turn modes hybrid / simultaneous, no battle with a target that moved away, members handed to the AI end, the clans of a shared turn at the top of the screen, a member's retreat from a siege, a member disbands only its own agents, a member's order held by a popup with its own pathfinder, no crash at a settlement without a map node, 8-player mod v1.13, fixes 2-6, 4b and 6b, recruitment cards for members, the group kept in the save, desync fixes, battle / access / pending / diplomacy / attack / message / resume / hud / path log, crash log with 48 stack entries)";
+	const string LogBuildTag = "shared turns 0.26 (milestones 1, 2 and 3, milestone 4 part 1, turn modes hybrid / simultaneous, no battle with a target that moved away, members handed to the AI end, the clans of a shared turn at the top of the screen, a member's retreat from a siege, a member disbands only its own agents, a member's order held by a popup with its own pathfinder, no crash at a settlement without a map node, campaign events for members (missions, incidents, dilemmas; one choice open at a time), 8-player mod v1.13, fixes 2-6, 4b and 6b, recruitment cards for members, the group kept in the save, desync fixes (FP pin at the session update, DESYNC lines at most every 10 s), battle / access / pending / diplomacy / attack / message / resume / hud / path log, crash log with 48 stack entries)";
 	const uint UiGlobal = 0x11BC8FE4;          // ui; [ui+A98h] model, [model+8] campaign, [model+B0h] local faction
 	const uint LogOpenedVa = DataFloor + 0x54;      // 1 once this process has moved the previous log to .old
 	const uint LogCloseWaitVa = DataFloor + 0x58;   // 1 once "lead's end turn waits" is logged for the running group
@@ -292,8 +292,8 @@ public static class SharedTurnsPatcher {
 		"BATTLE state %d -> %d",                                            // 23
 		"BATTLE ready from %f, choice %d",                                  // 24
 		// 25..31: the desync fixes, standalone builds only (with the 8-player mod its own routines run instead)
-		"!DESYNC detected here during a battle: no kick (mod)",             // 25
-		"!DESYNC detected here outside a battle: campaign resync, else the vanilla kick",   // 26
+		"!DESYNC detected here during a battle: no kick (mod); %d detections since the last such line (this one included; at most one line every 10 s)",   // 25
+		"!DESYNC detected here outside a battle: campaign resync, else the vanilla kick; %d detections since the last such line (this one included; at most one line every 10 s)",   // 26
 		"!DESYNC the host drops reported player %d (vanilla kick)",         // 27
 		"!DESYNC this PC was reported: it leaves (vanilla kick)",           // 28
 		"!RESYNC started, auto-accepted",                                   // 29
@@ -312,8 +312,8 @@ public static class SharedTurnsPatcher {
 		"LOAD a save made during a turn (or a resync) without the group in it: group rebuilt without a turn start, who had ended ends again",   // 42
 		"MESSAGE event message sent from %d (return address), check vtable %d says show",          // 43
 		"MESSAGE event message sent from %d (return address), check vtable %d says don't show",    // 44
-		"DIPLOMACY negotiation %f with %f dropped: another clan's negotiation or popup is pending",  // 45
-		"DIPLOMACY %f picked a clan in the diplomacy panel while another clan's negotiation or popup is pending: no negotiation opened",   // 46
+		"DIPLOMACY negotiation %f with %f dropped: another clan's negotiation, dilemma or popup is pending",  // 45
+		"DIPLOMACY %f picked a clan in the diplomacy panel while another clan's negotiation, dilemma or popup is pending: no negotiation opened",   // 46
 		"RESUME %f carries on with a move the battle interrupted",         // 47
 		"LOAD the group from the save: lead %f, %d member slots (who had ended and who played this round are kept)",   // 48
 		"REVOLT %f: a revolution started at this member's turn start in a shared turn (it plays its next turn alone)",   // 49
@@ -329,6 +329,12 @@ public static class SharedTurnsPatcher {
 		// 58, 59: the route search's missing-node guard (NodeGuard, build 0.25; at most NodeGuardMaxLogged per process)
 		"PATH a route search found no map node at a settlement next to the route (search %d, check %d: 1 at the start, 2 along the route): that step is skipped instead of the game's crash (mod)",   // 58
 		"PATH that settlement's map position: %d, %d",                     // 59
+		// 60..64: the members' campaign events and the held dilemmas (build 0.26)
+		"EVENTS %f gets its campaign events in the shared turn, as at a turn of its own: %d (0 none due, 1 mission, 2 dilemma, 3 incident)",   // 60
+		"DILEMMA %f gets a dilemma while another choice, popup or battle is open: held until it closes (%d held)",   // 61
+		"DILEMMA %f gets its held dilemma now (%d still held)",           // 62
+		"DILEMMA %f gets a dilemma while another choice is open and %d are held already: dropped, as the game does",   // 63
+		"DILEMMA %f's held dilemma dropped: %d (1 no longer played by a human, 2 the shared turn ended first)",   // 64
 	};
 	const int LogResetNew = 0, LogResetLoad = 1, LogStart = 2, LogSolo = 3, LogLoad = 4, LogEndVanilla = 5,
 		LogEndAlready = 6, LogEndBankrupt = 7, LogEndLocked = 8, LogEndMarked = 9, LogLatch = 10, LogDrop = 11,
@@ -341,7 +347,8 @@ public static class SharedTurnsPatcher {
 		LogMessageHide = 44, LogNegotiationDropped = 45, LogNegotiationUiBlocked = 46, LogResumeMembers = 47,
 		LogLoadGroup = 48, LogRevolt = 49, LogSaveGroup = 50, LogAttackMoved = 51, LogHud = 52, LogRetreatView = 53,
 		LogException = 54, LogExceptionAccess = 55, LogExceptionStack = 56, LogCrashLogInstalled = 57,
-		LogNodeSkipped = 58, LogNodeSkippedAt = 59;
+		LogNodeSkipped = 58, LogNodeSkippedAt = 59, LogMemberEvents = 60, LogDilemmaHeld = 61, LogDilemmaReleased = 62,
+		LogDilemmaFull = 63, LogDilemmaDropped = 64;
 	// Log's stack frame (ebp = esp after "sub esp,LogFrame"; pushfd + pushad + return address sit above it)
 	const int LogLine = 0x000, LogPath = 0x400, LogOld = 0x810, LogTime = 0xC20, LogWritten = 0xC30,
 		LogCamp = 0xC34, LogWorld = 0xC38, LogModel = 0xC3C, LogArgP = 0xC40, LogIdx = 0xC44, LogLineEnd = 0xC48,
@@ -1152,9 +1159,10 @@ public static class SharedTurnsPatcher {
 	}
 
 	static uint EmitZeroGroup(Asm a) {
-		// clears the whole group state, the pathfinder block, SaveLoadedVa and the attack table (they would outlive a campaign in the
-		// same process), not the log's dwords between them; keeps every register. The load constructor FUN_106463e0
-		// runs it (10646DCA) before it reads the save (LoadGroup at 106559A7).
+		// clears the whole group state, the pathfinder block, SaveLoadedVa, the attack table and the held dilemmas' count
+		// (they would outlive a campaign in the same process; a held node belonged to the old campaign and is left), not
+		// the log's dwords between them; keeps every register. The load constructor FUN_106463e0 runs it (10646DCA)
+		// before it reads the save (LoadGroup at 106559A7).
 		uint at = a.Here;
 		a.Raw(0x57);                                      // push edi
 		a.Raw(0x51);                                      // push ecx
@@ -1171,6 +1179,8 @@ public static class SharedTurnsPatcher {
 		EmitGroupPtr(a, 7, AttackTableVa);                // edi = &attackTable
 		a.Raw(0xB9); a.Bytes.AddRange(BitConverter.GetBytes(AttackDwords));   // mov ecx,AttackDwords
 		a.Raw(0xF3, 0xAB);                                // rep stosd
+		EmitGroupPtr(a, 7, HeldVa);                       // edi = &held
+		a.Raw(0x89, 0x07);                                // mov [edi],eax           (count)
 		a.Raw(0x58);                                      // pop eax
 		a.Raw(0x59);                                      // pop ecx
 		a.Raw(0x5F);                                      // pop edi
@@ -1345,10 +1355,12 @@ public static class SharedTurnsPatcher {
 		return at;
 	}
 
-	static uint EmitGroupTurnEnd(Asm a, uint log) {
+	static uint EmitGroupTurnEnd(Asm a, uint dilemmaDiscard, uint log) {
 		// replaces "call FUN_105b2870" (faction turn end, FactionTurnEnd; ecx = [world+2Ch]) at the start of the
 		// picker FUN_106a5fd0: ends every member's turn, lead first, puts the others in played[] so the picker
-		// skips them for the rest of the round, and dissolves the group.
+		// skips them for the rest of the round, and dissolves the group. A dilemma still held (DilemmaHold) is dropped
+		// first (none should be: the group can't end while a pending action is open, and GroupTick pushes a held one
+		// as soon as nothing is).
 		uint at = a.Here;
 		a.Raw(0x53);                                      // push ebx
 		a.Raw(0x56);                                      // push esi
@@ -1359,6 +1371,7 @@ public static class SharedTurnsPatcher {
 		a.Raw(0x5B);                                      // pop ebx
 		a.Jmp(FactionTurnEnd);                            // no group: vanilla
 		a.Mark("group");
+		a.Call(dilemmaDiscard);
 		a.Raw(0x6A, 0x00);                                // push 0
 		a.Raw(0xFF, 0x73, (byte)(PfCountVa - GroupVa));   // push dword ptr [ebx+60h] (pfCount)
 		CallLog(a, log, LogTurnEnd);
@@ -1540,9 +1553,10 @@ public static class SharedTurnsPatcher {
 		return at;
 	}
 
-	static uint EmitGroupTick(Asm a, uint groupEndTurn, uint groupBuild, uint groupRestore, uint log) {
+	static uint EmitGroupTick(Asm a, uint groupEndTurn, uint groupBuild, uint groupRestore, uint dilemmaRelease, uint log) {
 		// campaign tick FUN_10703ea0, replaces "cmp byte [ebx+155Fh],0 / je 10704216" at 107041CA (the +155Fh
 		// retry; ebx = campaign). While a group plays (current = lead, phase 1):
+		//   0. a held dilemma (DilemmaHold) is pushed once nothing is pending (DilemmaRelease, build 0.26);
 		//   1. members handed to the AI (+6A0h cleared by CCQ_FACTION_SWITCH_HUMAN_TO_AI, FUN_108868f0 ->
 		//      FUN_10600c20: a player who left, or the 8-player mod v1.11 giving a missing player's clan to the AI
 		//      after a resume), without a CAI step (+895h) or removed (+7A8h) count as ended. Nobody would end such a
@@ -1592,6 +1606,7 @@ public static class SharedTurnsPatcher {
 		a.J32("out", 0x0F, 0x85);                         // jne out
 		a.Raw(0x83, 0x78, 0x50, 0x01);                    // cmp dword ptr [eax+50h],1
 		a.J32("out", 0x0F, 0x85);                         // jne out
+		a.Call(dilemmaRelease);
 		a.Raw(0x33, 0xF6);                                // xor esi,esi
 		a.Mark("drop");
 		a.Raw(0x3B, 0x37);                                // cmp esi,[edi]
@@ -2428,7 +2443,9 @@ public static class SharedTurnsPatcher {
 
 	static uint EmitForeignPending(Asm a) {
 		// cdecl(campaign, f) -> eax = 1 if the pending actions ([campaign+14A8h], list head at +0, next at node+4) hold
-		// another clan's negotiation (vtable 115FCE00, +8 = the faction negotiating) or another clan's popup (the four
+		// another clan's negotiation (vtable 115FCE00, +8 = the faction negotiating), another clan's dilemma (115FD168,
+		// +8 = the clan choosing; build 0.26: CCQ_MAKE_DILEMMA_CHOICE answers the head, so a negotiation opened on top
+		// would take the choice and the dilemma would stay with its panel closed) or another clan's popup (the four
 		// popup nodes of OwnActionTurn, +8 = the acting character); else 0. Keeps every register but eax.
 		uint at = a.Here;
 		a.Raw(0x53);                                      // push ebx
@@ -2448,11 +2465,14 @@ public static class SharedTurnsPatcher {
 		a.Raw(0x8B, 0x06);                                // mov eax,[esi]           (vtable)
 		a.Raw(0x2B, 0xC7);                                // sub eax,edi
 		a.J8(0x75, "notneg");                             // jne notneg
-		a.Raw(0x8B, 0x46, 0x08);                          // mov eax,[esi+8]         (the faction negotiating)
+		a.Mark("byclan");
+		a.Raw(0x8B, 0x46, 0x08);                          // mov eax,[esi+8]         (the faction negotiating / choosing)
 		a.Raw(0x3B, 0x44, 0x24, 0x1C);                    // cmp eax,[esp+1Ch]
 		a.J8(0x75, "found");                              // jne found
 		a.J8(0xEB, "next");                               // jmp next
 		a.Mark("notneg");
+		a.Raw(0x3D); D32(a, 0x115FD168u - 0x115FCE00u);   // cmp eax,368h            (a dilemma)
+		a.J8(0x74, "byclan");                             // je byclan
 		a.Raw(0x3D); D32(a, 0x115FCFB8u - 0x115FCE00u);   // cmp eax,1B8h            (move options)
 		a.J8(0x74, "popup");                              // je popup
 		a.Raw(0x3D); D32(a, 0x115FD02Cu - 0x115FCE00u);   // cmp eax,22Ch            (attack on a character)
@@ -2492,8 +2512,8 @@ public static class SharedTurnsPatcher {
 		// Lua IsPlayersTurn FUN_11141720, replaces "cmp eax,[ecx+2Ch] / sete cl / movzx ecx,cl" at 1114174C (9 bytes).
 		// It decides whether ToggleDiplomacyPopup opens the diplomacy panel and, in the panel, whether the local player
 		// acts as the proposer (in turn) or as the receiver of an offer (out of turn).
-		// - The lead of a running group (local == current): vanilla true, but false while another clan's negotiation or
-		//   popup is pending (ForeignPending), so its panel answers a member's offer as the receiver.
+		// - The lead of a running group (local == current): vanilla true, but false while another clan's negotiation,
+		//   dilemma or popup is pending (ForeignPending), so its panel answers a member's offer as the receiver.
 		// - A group member that hasn't ended (milestone 2): true while nothing is pending, so it can open diplomacy; also
 		//   while the head pending action is its own: a node whose activation shows the move-options popup for its
 		//   character at +8 (FUN_11153910 opens it on the PC whose clan owns that character): move options 115FCFB8 (a
@@ -2700,7 +2720,7 @@ public static class SharedTurnsPatcher {
 		// CCQ_DIPLOMACY_BEGIN_NEGOTIATION FUN_108842f0, in front of NegotiationLog. There is one negotiation slot
 		// ([campaign+14D4h]) and the PROPOSE / ACCEPT / DECLINE commands act on it without naming a sender, so in a
 		// running group (the current faction is the lead of 2+ members) a negotiation is dropped while another clan's
-		// negotiation or popup is pending (two members picking a clan within the network delay; the UI side,
+		// negotiation, dilemma or popup is pending (two members picking a clan within the network delay; the UI side,
 		// UiNegotiationGate, stops it otherwise). Simulation: every PC decides the same.
 		uint at = a.Here;
 		a.Raw(0x51);                                      // push ecx                (campaign; f1 at +0Ch, f2 at +10h)
@@ -2733,8 +2753,8 @@ public static class SharedTurnsPatcher {
 		// CCQ_DIPLOMACY_BEGIN_NEGOTIATION) at 11152230 in the Lua UIDiplomacyNegotiation(player, opponent) FUN_11152200,
 		// which diplomacy_panel Initialise(faction) calls when a clan is picked. The panel can be open (relations list,
 		// no negotiation) while another member's negotiation or popup becomes pending; picking a clan then would act on
-		// that negotiation. In a running group with another clan's negotiation or popup pending (as this PC sees it),
-		// the object isn't built and the binding returns nil: no command is sent and the panel's offers do nothing
+		// that negotiation. In a running group with another clan's negotiation, dilemma or popup pending (as this PC sees
+		// it), the object isn't built and the binding returns nil: no command is sent and the panel's offers do nothing
 		// (its Lua stops on the nil negotiation; closing the panel works). The object's memory is left (small, rare).
 		// Only the outgoing form: the ctor sends the command only when the last argument is a string (the factions);
 		// otherwise it wraps an incoming negotiation (RequestDiplomacy, the receiver of another player's offer), which
@@ -4207,6 +4227,7 @@ public static class SharedTurnsPatcher {
 		ReserveDataDword(PfLastDword);
 		ReserveDataDword(SaveLastDword);
 		ReserveDataDword(AttackLastDword);
+		ReserveDataDword(HeldLastDword);
 		uint groupSlot = Sym("GroupSlot", EmitGroupSlot(s));
 		uint groupAllows = Sym("GroupAllows", EmitGroupAllows(s, groupSlot));   // also EqCurF: same arguments as FUN_105870b0(cur, f)
 		uint neqCurF = Sym("NeqCurF", EmitNeqCurF(s, groupAllows));
@@ -4222,13 +4243,15 @@ public static class SharedTurnsPatcher {
 		uint groupBuild = Sym("GroupBuild", EmitGroupBuild(s, log));
 		uint groupStart = Sym("GroupStart", EmitGroupStart(s, groupBuild, log));
 		uint groupStartLoad = Sym("GroupStartLoad", EmitGroupStartLoad(s, groupStart, log));
-		uint groupTurnEnd = Sym("GroupTurnEnd", EmitGroupTurnEnd(s, log));
+		uint dilemmaRelease = Sym("DilemmaRelease", EmitDilemmaRelease(s, log));
+		uint dilemmaDiscard = Sym("DilemmaDiscard", EmitDilemmaDiscard(s, log));
+		uint groupTurnEnd = Sym("GroupTurnEnd", EmitGroupTurnEnd(s, dilemmaDiscard, log));
 		uint pickerSkip = Sym("PickerSkip", EmitPickerSkip(s, log));
 		uint newRound = Sym("NewRound", EmitNewRound(s, log));
 		uint groupEndTurn = Sym("GroupEndTurn", EmitGroupEndTurn(s, groupSlot, log));
 		uint factionAt = Sym("FactionAt", EmitFactionAt(s));
 		uint groupRestore = Sym("GroupRestore", EmitGroupRestore(s, factionAt, log));
-		uint groupTick = Sym("GroupTick", EmitGroupTick(s, groupEndTurn, groupBuild, groupRestore, log));
+		uint groupTick = Sym("GroupTick", EmitGroupTick(s, groupEndTurn, groupBuild, groupRestore, dilemmaRelease, log));
 
 		// campaign constructors FUN_106463e0 (edi = campaign) and FUN_10649180 (load, ebx = campaign)
 		uint resetNew = Sym("CampaignReset", EmitCampaignReset(s, zeroGroup, 0x87, 0x00, 0x10646DD3, log, LogResetNew));
@@ -4323,8 +4346,8 @@ public static class SharedTurnsPatcher {
 
 		// Fix 4 and milestone 2: Lua IsPlayersTurn is true for a member that hasn't ended while nothing is pending or
 		// its own popup / negotiation is the pending action (so declaring war from the attack popup opens its diplomacy
-		// panel and the panel releases the pending action), and false for the lead while another clan's negotiation or
-		// popup is pending
+		// panel and the panel releases the pending action), and false for the lead while another clan's negotiation,
+		// dilemma or popup is pending
 		uint foreignPending = Sym("ForeignPending", EmitForeignPending(s));
 		uint ownActionTurn = Sym("OwnActionTurn", EmitOwnActionTurn(s, groupSlot, groupAllows, foreignPending));
 		ExpectBytes(0x1114174C, 0x3B, 0x41, 0x2C, 0x0F, 0x94, 0xC1, 0x0F, 0xB6, 0xC9);
@@ -4412,6 +4435,323 @@ public static class SharedTurnsPatcher {
 
 		// UI only: the clans of a shared turn at the top of the screen, on every PC, grey once they have ended
 		ApplyHudFlags(s, log);
+
+		// Build 0.26: every member gets its campaign events (missions, incidents, dilemmas such as the foreign
+		// military missions), and a dilemma that comes while another choice is open waits instead of being dropped
+		ExpectBytes(CdirTaskAt, 0x81, 0xEC, 0x18, 0x01, 0x00, 0x00);
+		PutJmp(CdirTaskAt, Sym("CdirMembers", EmitCdirMembers(s, log)), 6);
+		ExpectBytes(DilemmaIssueAt, 0x83, 0xEC, 0x08, 0x56, 0x8B, 0xF1);
+		PutJmp(DilemmaIssueAt, Sym("DilemmaHold", EmitDilemmaHold(s, groupSlot, log)), 6);
+	}
+
+	// ---- campaign events for members (build 0.26) -----------------------------------------------------------------
+	// The campaign director (the cdir_events_* tables) gives human clans their missions, incidents and dilemmas (e.g.
+	// FOTS's foreign military missions d_bos_treaty_*: CND_TECHNOLOGY_RESEARCHED, CND_BUILDING_LEVEL, ...). The CAI
+	// interface [campaign+14B4h] (FUN_1099ae90: +0 campaign, +4 the planner, whose +84h is the interface again, +30h
+	// the selector, +34h the events manager) has one current CAI faction at +1Ch (+164h = its campaign faction), set
+	// by the transition's FUN_10a18780 for [world+2Ch]. Its per-turn task FUN_109ee790 runs for that faction only, and
+	// only if it is human (FUN_10a0f3a0): FUN_10a02280 adds new events to the faction's store (cooldown and chance per
+	// faction, FUN_10a34c00), FUN_109f85d0 hands back the first one due (its turn reached, not yet issued: one per
+	// turn), and a child task issues it: FUN_10a117d0 mission, FUN_10a11600 dilemma, FUN_10a11720 incident, each
+	// marking the record issued (FUN_10a115d0: +16Ch). In a shared turn only the lead got any. CdirMembers does the same
+	// for every other member right before the lead's (CAI faction switched for the calls, so the store, cooldowns and
+	// chances are the member's own; simulation, same order on every PC) and issues the due event at once.
+	// A dilemma is a pending action (node 115FD168, FUN_10575110: +8 the faction, +0Ch a copy of the issue data).
+	// FUN_105cbee0(faction; &data) drops it while any other pending action is queued or a battle runs (state not 0 or
+	// 10), and the record stays issued: a member's (CdirMembers, its turn start in GroupStart) was lost whenever the
+	// lead's came first. DilemmaHold queues a group member's instead and DilemmaRelease (GroupTick, phase 1) pushes it
+	// once nothing is pending, so one choice is open at a time: CCQ_MAKE_DILEMMA_CHOICE (FUN_108888e0) answers the head
+	// whoever sends it. The panel opens on the PC of the dilemma's clan (the channel [campaign+C1Ch], the campaign UI's
+	// listener 11155950 -> FUN_110bcd30 when [f] == local), and its choice (FUN_111f54f0) has no turn check.
+	const uint CdirTaskAt = 0x109EE790;        // FUN_109ee790 entry: sub esp,118h (6 bytes)
+	const uint CdirTaskResume = 0x109EE796;
+	const uint CaiFactionOf = 0x10A09EE0;      // thiscall([[[cai+4]]->vt+28h()+88h]; faction) ret 4 -> eax = its CAI faction, 0 if none
+	const uint CdirGenerate = 0x10A02280;      // thiscall([cai+34h]; CAI faction) ret 4
+	const uint CdirDue = 0x109F85D0;           // thiscall([cai+30h]; CAI faction, &mission, &dilemma, &incident) ret 10h -> al
+	const uint CdirMission = 0x10A117D0;       // thiscall(cai; record) ret 4
+	const uint CdirDilemma = 0x10A11600;       // thiscall(cai; record) ret 4: FUN_105cbee0 for the record's faction
+	const uint CdirIncident = 0x10A11720;      // thiscall(cai; record) ret 4
+	const uint DilemmaIssueAt = 0x105CBEE0;    // FUN_105cbee0 entry: sub esp,8 / push esi / mov esi,ecx (6 bytes)
+	const uint DilemmaIssueResume = 0x105CBEE6;
+	const uint FactionStat = 0x105C6E60;       // thiscall(faction; index, add) ret 8: a human's counter [f+8DCh+4*index]
+	const uint OperatorNew = 0x100F7440;       // cdecl(size) -> eax
+	const uint DilemmaNode = 0x10575110;       // thiscall(node; faction, &data) ret 8 -> eax = node (1F8h bytes)
+	const uint PendingPush = 0x105EA330;       // thiscall([campaign+14A8h]; node) ret 4
+	const uint HeldVa = DesyncLogLastDword + 4;   // +00 count, +04 nodes[HeldSlots]: held dilemmas, first in, first out
+	const int HeldSlots = 8;
+	const uint HeldLastDword = HeldVa + HeldSlots * 4;
+
+	static uint EmitCdirMembers(Asm a, uint log) {
+		// FUN_109ee790 (the CAI's per-turn events task, thiscall(task; object) ret 4), replaces "sub esp,118h" at its
+		// entry (6 bytes). entry: ecx = the task, [esp+4] = the object whose vt+38h gives the planner. While a group runs
+		// and the task runs for the lead (the CAI's current faction is the lead), every other member still played by a
+		// human gets its events first: CAI faction switched, FUN_10a02280, FUN_109f85d0, the due event issued, CAI
+		// faction back; then the lead's as vanilla. Every register is kept.
+		uint at = a.Here;
+		a.Raw(0x60);                                      // pushad                  (the object at [esp+24h])
+		EmitGroupPtr(a, 7, GroupVa);                      // edi = &group
+		a.Raw(0x83, 0x3F, 0x02);                          // cmp dword ptr [edi],2
+		a.J32("out", 0x0F, 0x82);                         // jb out                  (no group: vanilla)
+		a.Raw(0x8B, 0x4C, 0x24, 0x24);                    // mov ecx,[esp+24h]
+		a.Raw(0x8B, 0x01);                                // mov eax,[ecx]
+		a.Raw(0xFF, 0x50, 0x38);                          // call [eax+38h]          (the planner)
+		a.Raw(0x8B, 0xB0, 0x84, 0x00, 0x00, 0x00);        // mov esi,[eax+84h]       (the CAI interface, FUN_104693c0)
+		a.Raw(0x85, 0xF6);                                // test esi,esi
+		a.J32("out", 0x0F, 0x84);                         // jz out
+		a.Raw(0x8B, 0x06);                                // mov eax,[esi]           (campaign)
+		a.Raw(0x8B, 0x80, 0x98, 0x14, 0x00, 0x00);        // mov eax,[eax+1498h]     (world)
+		a.Raw(0x8B, 0x40, 0x2C);                          // mov eax,[eax+2Ch]       (current faction)
+		a.Raw(0x3B, 0x47, 0x34);                          // cmp eax,[edi+34h]
+		a.J32("out", 0x0F, 0x85);                         // jne out                 (not the lead's turn)
+		a.Raw(0x8B, 0x4E, 0x1C);                          // mov ecx,[esi+1Ch]       (the CAI's current faction)
+		a.Raw(0x85, 0xC9);                                // test ecx,ecx
+		a.J32("out", 0x0F, 0x84);                         // jz out
+		a.Raw(0x3B, 0x81, 0x64, 0x01, 0x00, 0x00);        // cmp eax,[ecx+164h]      (its campaign faction)
+		a.J32("out", 0x0F, 0x85);                         // jne out
+		a.Raw(0xBD, 0x01, 0x00, 0x00, 0x00);              // mov ebp,1               (slot)
+		a.Mark("member");
+		a.Raw(0x3B, 0x2F);                                // cmp ebp,[edi]
+		a.J32("out", 0x0F, 0x83);                         // jae out
+		a.Raw(0x8B, 0x5C, 0xAF, 0x34);                    // mov ebx,[edi+ebp*4+34h]
+		a.Raw(0x80, 0xBB, 0xA0, 0x06, 0x00, 0x00, 0x00);  // cmp byte ptr [ebx+6A0h],0 (human: the task serves humans only)
+		a.J32("next", 0x0F, 0x84);                        // je next
+		a.Raw(0x8B, 0x4E, 0x04);                          // mov ecx,[esi+4]         (the planner)
+		a.Raw(0x8B, 0x01);                                // mov eax,[ecx]
+		a.Raw(0xFF, 0x50, 0x28);                          // call [eax+28h]
+		a.Raw(0x8B, 0x88, 0x88, 0x00, 0x00, 0x00);        // mov ecx,[eax+88h]       (FUN_106b9ea0)
+		a.Raw(0x53);                                      // push ebx
+		a.Call(CaiFactionOf);                             // eax = the member's CAI faction
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J32("next", 0x0F, 0x84);                        // jz next
+		a.Raw(0xFF, 0x76, 0x1C);                          // push dword ptr [esi+1Ch] (the lead's, back below)
+		a.Raw(0x89, 0x46, 0x1C);                          // mov [esi+1Ch],eax
+		a.Raw(0x50);                                      // push eax                (kept: the member's CAI faction)
+		a.Raw(0x50);                                      // push eax
+		a.Raw(0x8B, 0x4E, 0x34);                          // mov ecx,[esi+34h]       (the events manager)
+		a.Call(CdirGenerate);
+		a.Raw(0x33, 0xC0);                                // xor eax,eax
+		a.Raw(0x50);                                      // push eax                (incident)
+		a.Raw(0x50);                                      // push eax                (dilemma)
+		a.Raw(0x50);                                      // push eax                (mission)
+		a.Raw(0x8D, 0x44, 0x24, 0x08);                    // lea eax,[esp+8]
+		a.Raw(0x50);                                      // push eax                (&incident)
+		a.Raw(0x8D, 0x44, 0x24, 0x08);                    // lea eax,[esp+8]
+		a.Raw(0x50);                                      // push eax                (&dilemma)
+		a.Raw(0x8D, 0x44, 0x24, 0x08);                    // lea eax,[esp+8]
+		a.Raw(0x50);                                      // push eax                (&mission)
+		a.Raw(0xFF, 0x74, 0x24, 0x18);                    // push dword ptr [esp+18h] (the member's CAI faction)
+		a.Raw(0x8B, 0x4E, 0x30);                          // mov ecx,[esi+30h]       (the selector)
+		a.Call(CdirDue);                                  // [esp] mission, [esp+4] dilemma, [esp+8] incident
+		a.Raw(0x84, 0xC0);                                // test al,al
+		a.J8(0x74, "none");                               // jz none
+		a.Raw(0x8B, 0x04, 0x24);                          // mov eax,[esp]           (mission)
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J8(0x74, "notmission");                         // jz notmission
+		a.Raw(0x50);                                      // push eax
+		a.Raw(0x8B, 0xCE);                                // mov ecx,esi
+		a.Call(CdirMission);
+		a.Raw(0x6A, 0x01);                                // push 1
+		a.J8(0xEB, "logit");                              // jmp logit
+		a.Mark("notmission");
+		a.Raw(0x8B, 0x44, 0x24, 0x04);                    // mov eax,[esp+4]         (dilemma)
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J8(0x74, "notdilemma");                         // jz notdilemma
+		a.Raw(0x50);                                      // push eax
+		a.Raw(0x8B, 0xCE);                                // mov ecx,esi
+		a.Call(CdirDilemma);
+		a.Raw(0x6A, 0x02);                                // push 2
+		a.J8(0xEB, "logit");                              // jmp logit
+		a.Mark("notdilemma");
+		a.Raw(0x8B, 0x44, 0x24, 0x08);                    // mov eax,[esp+8]         (incident)
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J8(0x74, "none");                               // jz none
+		a.Raw(0x50);                                      // push eax
+		a.Raw(0x8B, 0xCE);                                // mov ecx,esi
+		a.Call(CdirIncident);
+		a.Raw(0x6A, 0x03);                                // push 3
+		a.J8(0xEB, "logit");                              // jmp logit
+		a.Mark("none");
+		a.Raw(0x6A, 0x00);                                // push 0
+		a.Mark("logit");
+		a.Raw(0x53);                                      // push ebx
+		CallLog(a, log, LogMemberEvents);
+		a.Raw(0x83, 0xC4, 0x10);                          // add esp,10h             (the three events, the CAI faction)
+		a.Raw(0x8F, 0x46, 0x1C);                          // pop dword ptr [esi+1Ch] (the lead's CAI faction back)
+		a.Mark("next");
+		a.Raw(0x45);                                      // inc ebp
+		a.J32("member", 0xE9);                            // jmp member
+		a.Mark("out");
+		a.Raw(0x61);                                      // popad
+		a.Raw(0x81, 0xEC, 0x18, 0x01, 0x00, 0x00);        // sub esp,118h            (replaced)
+		a.Jmp(CdirTaskResume);
+		a.Resolve();
+		return at;
+	}
+
+	static uint EmitDilemmaHold(Asm a, uint groupSlot, uint log) {
+		// FUN_105cbee0(faction; &data) (thiscall ret 4: issue a dilemma), replaces "sub esp,8 / push esi / mov esi,ecx"
+		// at its entry (6 bytes). entry: ecx = the faction, [esp+4] = the issue data (1E8h bytes: +0 the dilemma record,
+		// +4 / +F0h the two choices' payloads). For a member of the running group (the lead too), where vanilla would
+		// drop it (a pending action queued, or a battle in a state other than 0 or 10): counted (FactionStat 3Dh, as
+		// vanilla does at the issue), the node built and held (HeldVa) for DilemmaRelease; with HeldSlots held already
+		// it is dropped as vanilla does. Anything else runs vanilla.
+		uint at = a.Here;
+		a.Raw(0x60);                                      // pushad                  (&data at [esp+24h])
+		a.Raw(0x8B, 0xF1);                                // mov esi,ecx             (the faction)
+		a.Call(groupSlot);                                // eax = its slot, edx = &group
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J32("vanilla", 0x0F, 0x88);                     // js vanilla              (no group, or not a member)
+		a.Raw(0x83, 0x3A, 0x02);                          // cmp dword ptr [edx],2
+		a.J32("vanilla", 0x0F, 0x82);                     // jb vanilla
+		a.Raw(0x8B, 0x86, 0x8C, 0x00, 0x00, 0x00);        // mov eax,[esi+8Ch]
+		a.Raw(0x8B, 0x58, 0x08);                          // mov ebx,[eax+8]         (campaign)
+		a.Raw(0x8B, 0x83, 0x98, 0x14, 0x00, 0x00);        // mov eax,[ebx+1498h]     (world)
+		a.Raw(0x8B, 0x40, 0x2C);                          // mov eax,[eax+2Ch]
+		a.Raw(0x3B, 0x42, 0x34);                          // cmp eax,[edx+34h]
+		a.J32("vanilla", 0x0F, 0x85);                     // jne vanilla             (the group isn't playing)
+		a.Raw(0x8B, 0x83, 0xA8, 0x14, 0x00, 0x00);        // mov eax,[ebx+14A8h]     (pending actions)
+		a.Raw(0x83, 0x38, 0x00);                          // cmp dword ptr [eax],0
+		a.J8(0x75, "hold");                               // jne hold
+		a.Raw(0x8B, 0x83, 0xA4, 0x14, 0x00, 0x00);        // mov eax,[ebx+14A4h]     (pending battle)
+		a.Raw(0x8B, 0x40, 0x50);                          // mov eax,[eax+50h]       (its state: FUN_100dbce0 on +4Ch)
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J32("vanilla", 0x0F, 0x84);                     // jz vanilla
+		a.Raw(0x83, 0xF8, 0x0A);                          // cmp eax,0Ah
+		a.J32("vanilla", 0x0F, 0x84);                     // je vanilla              (vanilla pushes it now)
+		a.Mark("hold");
+		EmitGroupPtr(a, 5, HeldVa);                       // ebp = &held
+		a.Raw(0x8B, 0x45, 0x00);                          // mov eax,[ebp]
+		a.Raw(0x83, 0xF8, (byte)HeldSlots);               // cmp eax,HeldSlots
+		a.J8(0x73, "full");                               // jae full
+		a.Raw(0x6A, 0x01);                                // push 1
+		a.Raw(0x6A, 0x3D);                                // push 3Dh
+		a.Raw(0x8B, 0xCE);                                // mov ecx,esi
+		a.Call(FactionStat);
+		a.Raw(0x68, 0xF8, 0x01, 0x00, 0x00);              // push 1F8h
+		a.Call(OperatorNew);
+		a.Raw(0x83, 0xC4, 0x04);                          // add esp,4
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J8(0x74, "done");                               // jz done
+		a.Raw(0xFF, 0x74, 0x24, 0x24);                    // push dword ptr [esp+24h] (&data)
+		a.Raw(0x56);                                      // push esi
+		a.Raw(0x8B, 0xC8);                                // mov ecx,eax
+		a.Call(DilemmaNode);                              // eax = the node
+		a.Raw(0x8B, 0x4D, 0x00);                          // mov ecx,[ebp]
+		a.Raw(0x89, 0x44, 0x8D, 0x04);                    // mov [ebp+ecx*4+4],eax
+		a.Raw(0x41);                                      // inc ecx
+		a.Raw(0x89, 0x4D, 0x00);                          // mov [ebp],ecx
+		a.Raw(0x51);                                      // push ecx                (held now)
+		a.Raw(0x56);                                      // push esi
+		CallLog(a, log, LogDilemmaHeld);
+		a.Mark("done");
+		a.Raw(0x61);                                      // popad
+		a.Raw(0xC2, 0x04, 0x00);                          // ret 4
+		a.Mark("full");
+		a.Raw(0x50);                                      // push eax
+		a.Raw(0x56);                                      // push esi
+		CallLog(a, log, LogDilemmaFull);
+		a.Mark("vanilla");
+		a.Raw(0x61);                                      // popad
+		a.Raw(0x83, 0xEC, 0x08);                          // sub esp,8               (replaced)
+		a.Raw(0x56);                                      // push esi                (replaced)
+		a.Raw(0x8B, 0xF1);                                // mov esi,ecx             (replaced)
+		a.Jmp(DilemmaIssueResume);
+		a.Resolve();
+		return at;
+	}
+
+	static uint EmitDilemmaRelease(Asm a, uint log) {
+		// GroupTick, phase 1 of the group's turn (ebx = campaign); keeps every register. Once no pending action is queued
+		// and no battle runs (state 0 or 10), the first held dilemma goes on as FUN_105cbee0 would have done it: pushed
+		// (FUN_105ea330), then the channel [campaign+C1Ch] vt+8 with {faction, the node's copy of the data}, which opens
+		// the panel on that clan's PC. A clan no longer played by a human gets none (nobody would choose; the open
+		// pending action would stop everyone): its node is freed through its vt+0 (deleting destructor, as
+		// FUN_105b60e0 frees a node).
+		uint at = a.Here;
+		a.Raw(0x60);                                      // pushad
+		EmitGroupPtr(a, 6, HeldVa);                       // esi = &held
+		a.Raw(0x83, 0x3E, 0x00);                          // cmp dword ptr [esi],0
+		a.J8(0x74, "out");                                // je out
+		a.Raw(0x8B, 0x83, 0xA8, 0x14, 0x00, 0x00);        // mov eax,[ebx+14A8h]     (pending actions)
+		a.Raw(0x83, 0x38, 0x00);                          // cmp dword ptr [eax],0
+		a.J8(0x75, "out");                                // jne out                 (a choice or popup still open)
+		a.Raw(0x8B, 0x83, 0xA4, 0x14, 0x00, 0x00);        // mov eax,[ebx+14A4h]     (pending battle)
+		a.Raw(0x8B, 0x40, 0x50);                          // mov eax,[eax+50h]       (its state)
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J8(0x74, "free");                               // jz free
+		a.Raw(0x83, 0xF8, 0x0A);                          // cmp eax,0Ah
+		a.J8(0x75, "out");                                // jne out                 (a battle runs)
+		a.Mark("free");
+		a.Raw(0x8B, 0x6E, 0x04);                          // mov ebp,[esi+4]         (the first held node)
+		a.Raw(0xFF, 0x0E);                                // dec dword ptr [esi]
+		a.Raw(0x33, 0xD2);                                // xor edx,edx
+		a.Mark("shift");
+		a.Raw(0x3B, 0x16);                                // cmp edx,[esi]
+		a.J8(0x73, "shifted");                            // jae shifted
+		a.Raw(0x8B, 0x44, 0x96, 0x08);                    // mov eax,[esi+edx*4+8]
+		a.Raw(0x89, 0x44, 0x96, 0x04);                    // mov [esi+edx*4+4],eax
+		a.Raw(0x42);                                      // inc edx
+		a.J8(0xEB, "shift");                              // jmp shift
+		a.Mark("shifted");
+		a.Raw(0x8B, 0x7D, 0x08);                          // mov edi,[ebp+8]         (its faction)
+		a.Raw(0x80, 0xBF, 0xA0, 0x06, 0x00, 0x00, 0x00);  // cmp byte ptr [edi+6A0h],0
+		a.J8(0x74, "discard");                            // je discard              (handed to the AI)
+		a.Raw(0xFF, 0x36);                                // push dword ptr [esi]    (still held)
+		a.Raw(0x57);                                      // push edi
+		CallLog(a, log, LogDilemmaReleased);
+		a.Raw(0x55);                                      // push ebp
+		a.Raw(0x8B, 0x8B, 0xA8, 0x14, 0x00, 0x00);        // mov ecx,[ebx+14A8h]
+		a.Call(PendingPush);
+		a.Raw(0x8D, 0x45, 0x0C);                          // lea eax,[ebp+0Ch]       (the node's copy of the data)
+		a.Raw(0x50);                                      // push eax
+		a.Raw(0x57);                                      // push edi                ({faction, data} as FUN_105cbee0 builds it)
+		a.Raw(0x8B, 0xC4);                                // mov eax,esp
+		a.Raw(0x50);                                      // push eax
+		a.Raw(0x8D, 0x8B, 0x1C, 0x0C, 0x00, 0x00);        // lea ecx,[ebx+0C1Ch]     (the dilemma channel)
+		a.Raw(0x8B, 0x01);                                // mov eax,[ecx]
+		a.Raw(0xFF, 0x50, 0x08);                          // call [eax+8]
+		a.Raw(0x83, 0xC4, 0x08);                          // add esp,8
+		a.J8(0xEB, "out");                                // jmp out
+		a.Mark("discard");
+		a.Raw(0x6A, 0x01);                                // push 1
+		a.Raw(0x57);                                      // push edi
+		CallLog(a, log, LogDilemmaDropped);
+		a.Raw(0x8B, 0xCD);                                // mov ecx,ebp
+		a.Raw(0x8B, 0x01);                                // mov eax,[ecx]
+		a.Raw(0x6A, 0x01);                                // push 1
+		a.Raw(0xFF, 0x10);                                // call [eax]              (deleting destructor)
+		a.Mark("out");
+		a.Raw(0x61);                                      // popad
+		a.Raw(0xC3);                                      // ret
+		a.Resolve();
+		return at;
+	}
+
+	static uint EmitDilemmaDiscard(Asm a, uint log) {
+		// GroupTurnEnd: frees every dilemma still held (last first) and logs it; keeps every register
+		uint at = a.Here;
+		a.Raw(0x60);                                      // pushad
+		EmitGroupPtr(a, 6, HeldVa);                       // esi = &held
+		a.Mark("loop");
+		a.Raw(0x8B, 0x06);                                // mov eax,[esi]
+		a.Raw(0x85, 0xC0);                                // test eax,eax
+		a.J8(0x74, "out");                                // jz out
+		a.Raw(0x48);                                      // dec eax
+		a.Raw(0x89, 0x06);                                // mov [esi],eax
+		a.Raw(0x8B, 0x6C, 0x86, 0x04);                    // mov ebp,[esi+eax*4+4]
+		a.Raw(0x6A, 0x02);                                // push 2
+		a.Raw(0xFF, 0x75, 0x08);                          // push dword ptr [ebp+8]  (its faction)
+		CallLog(a, log, LogDilemmaDropped);
+		a.Raw(0x8B, 0xCD);                                // mov ecx,ebp
+		a.Raw(0x8B, 0x01);                                // mov eax,[ecx]
+		a.Raw(0x6A, 0x01);                                // push 1
+		a.Raw(0xFF, 0x10);                                // call [eax]              (deleting destructor)
+		a.J8(0xEB, "loop");                               // jmp loop
+		a.Mark("out");
+		a.Raw(0x61);                                      // popad
+		a.Raw(0xC3);                                      // ret
+		a.Resolve();
+		return at;
 	}
 
 	// ---- route search: a settlement without a map node (build 0.25) -----------------------------------------------
@@ -4852,10 +5192,15 @@ public static class SharedTurnsPatcher {
 	// floating-point modes itself (the only FLDCW/LDMXCSR in it are float->int helpers that restore the previous mode,
 	// and CRT internals), and TBB copies the main thread's modes to its workers. So anything that changes them on one
 	// PC (overlays, anti-virus hooks, drivers, code run on alt-tab) makes that PC's simulation drift. Fix: load the
-	// MSVC defaults (x87 control 027Fh: 53-bit precision, round to nearest, exceptions masked; MXCSR 1F80h) at the
-	// start of each frame's game update and of each battle tick. Where nothing changed them this does nothing.
-	const uint FrameUpdateCall = 0x100B190C;   // main frame: call FUN_10f36680 (multiplayer update), first game logic
-	const uint MultiplayerUpdate = 0x10F36680;
+	// MSVC defaults (x87 control 027Fh: 53-bit precision, round to nearest, exceptions masked; MXCSR 1F80h) at every
+	// session update, campaign tick and battle tick. Where nothing changed them this does nothing.
+	// The session update: FUN_10ef9a20 (fastcall session, the sync-check kick loop below) is called by both session
+	// updates, FUN_10f03e80 (10F03F84) and the running game's FUN_10f2cb00 (10F2CB45), every update in every mode
+	// (lobby, campaign map, battle, loading screens). Up to build 0.25 this pin sat at the call 100B190C (FUN_100b1810,
+	// vtable 115AAA9C slot 3), which runs in one other mode only (build 0.15: not on the campaign map); the 8-player
+	// mod v1.14 found the same and moved its per-frame code to this entry.
+	const uint SessionCheckAt = 0x10EF9A20;    // FUN_10ef9a20 entry: sub esp,34h / push ebx / mov ebx,ecx (6 bytes)
+	const uint SessionCheckResume = 0x10EF9A26;
 	const uint BattleTickAt = 0x10227D40;      // battle tick (vtable slot 33): push [esp+8] / mov ecx,[esp+10h]
 	const uint BattleTickResume = 0x10227D48;
 
@@ -4868,12 +5213,15 @@ public static class SharedTurnsPatcher {
 		a.Raw(0x83, 0xC4, 0x04);                          // add esp,4
 	}
 
-	static uint EmitFramePin(Asm a) {
-		// replaces "call FUN_10f36680" (ecx = its this): the modes, then tail-call the original. Build 0.15 showed this
-		// call doesn't run on the campaign map (its first-run log line never came), so the campaign tick pins too.
+	static uint EmitSessionPin(Asm a) {
+		// jumped to from FUN_10ef9a20's entry (ecx = session, [esp] = its return address; the flags are dead at a
+		// function entry): the modes, then the replaced prologue
 		uint at = a.Here;
 		EmitPinFloatModes(a);
-		a.Jmp(MultiplayerUpdate);
+		a.Raw(0x83, 0xEC, 0x34);                          // sub esp,34h             (replaced)
+		a.Raw(0x53);                                      // push ebx                (replaced)
+		a.Raw(0x8B, 0xD9);                                // mov ebx,ecx             (replaced)
+		a.Jmp(SessionCheckResume);
 		return at;
 	}
 
@@ -4914,16 +5262,50 @@ public static class SharedTurnsPatcher {
 	const uint ReportKickResume = 0x10EF9A8D;
 	const uint ReportKickSkip = 0x10EF9B29;
 
+	// The DESYNC lines 25 / 26: at most one per DesyncLogMs each, with the detections since the last one (this one
+	// included). The 8-player mod v1.14 found its desync lines repeated with every sync check (about 3 a second, one
+	// tester log held 38,000 copies); whether FUN_10ee9a50 itself runs again with each check while a battle stays out of
+	// sync is unproven. The first detection is always logged. GetTickCount only times the log, never the game.
+	const uint DesyncLogVa = NodeGuardCountVa + 4;   // +00 line 25: GetTickCount of its last line (0 = none yet; odd
+	                                                 // otherwise), +04 detections since; +08 / +0C line 26 the same
+	const uint DesyncLogLastDword = DesyncLogVa + 0x0C;
+	const int DesyncLogMs = 10000;
+	const uint GetTickCountIat = 0x115A1274;
+
+	static void EmitDesyncLog(Asm a, uint log, int id, uint lastVa) {
+		// keeps every register; changes the flags
+		string tag = "desynclog" + id;
+		a.Raw(0x60);                                      // pushad
+		EmitGroupPtr(a, 3, lastVa);                       // ebx = &last
+		a.Raw(0xFF, 0x43, 0x04);                          // inc dword ptr [ebx+4]   (detections)
+		a.Raw(0xFF, 0x93); D32(a, unchecked((int)(GetTickCountIat - lastVa)));   // call [ebx+GetTickCount] (eax = now)
+		a.Raw(0x83, 0x3B, 0x00);                          // cmp dword ptr [ebx],0   (no line yet)
+		a.J8(0x74, tag + "_log");                         // je log
+		a.Raw(0x8B, 0xC8);                                // mov ecx,eax
+		a.Raw(0x2B, 0x0B);                                // sub ecx,[ebx]           (ms since the last line)
+		a.Raw(0x81, 0xF9); D32(a, DesyncLogMs);           // cmp ecx,DesyncLogMs
+		a.J8(0x72, tag + "_skip");                        // jb skip
+		a.Mark(tag + "_log");
+		a.Raw(0x83, 0xC8, 0x01);                          // or eax,1                (never 0)
+		a.Raw(0x89, 0x03);                                // mov [ebx],eax
+		a.Raw(0x6A, 0x00);                                // push 0                  (a2)
+		a.Raw(0xFF, 0x73, 0x04);                          // push dword ptr [ebx+4]  (a1: detections)
+		a.Raw(0xC7, 0x43, 0x04, 0x00, 0x00, 0x00, 0x00);  // mov dword ptr [ebx+4],0
+		CallLog(a, log, id);
+		a.Mark(tag + "_skip");
+		a.Raw(0x61);                                      // popad
+	}
+
 	static uint EmitBattleNoKick(Asm a, uint log) {
+		// edi = session+4 (FUN_10ee9a50's this); the flags are dead here and at both resume points
 		uint at = a.Here;
-		a.Raw(0x6A, 0x00, 0x6A, 0x00);                    // push 0 / push 0
 		a.Raw(0x83, 0xBF, 0xCC, 0x96, 0x05, 0x00, 0x00);  // cmp dword ptr [edi+596CCh],0   (battle running?)
 		a.J32("skip", 0x0F, 0x85);                        // jne -> no kick
-		CallLog(a, log, LogDesyncOther);
+		EmitDesyncLog(a, log, LogDesyncOther, DesyncLogVa + 8);
 		a.Raw(0x8B, 0x8F, 0x74, 0xBE, 0x02, 0x00);        // mov ecx,[edi+2BE74h]          (replaced instruction)
 		a.Jmp(DesyncKickResume);
 		a.Mark("skip");
-		CallLog(a, log, LogDesyncBattle);
+		EmitDesyncLog(a, log, LogDesyncBattle, DesyncLogVa);
 		a.Jmp(DesyncKickSkip);
 		a.Resolve();
 		return at;
@@ -5017,7 +5399,9 @@ public static class SharedTurnsPatcher {
 	//     with value 2 ("force");
 	//   - every PC, the host included, that receives a "force" while idle starts a resync exactly as on a detected
 	//     desync (FUN_10f058d0: popup + the auto-accept above), then the message counts as a normal accept.
-	// FUN_10f058d0 still requires the campaign map, so the key does nothing in battles or the front end.
+	// FUN_10f058d0 tests only game state 3 (FUN_10ef1b40([session+596F0h]), which a hosted lobby has too), the busy
+	// flag (vfunc 84h of session+8) and an idle resync: no campaign or battle test (the 8-player mod v1.14 found this).
+	// A force arriving in the lobby or a battle could start one there; nothing sends it since build 0.17.
 	const uint ResyncAnswerCall = 0x10F10E2D;  // message 0xAC: call FUN_10efa140(resync; session, is_local, accept)
 	const uint ResyncAnswer = 0x10EFA140;
 	const uint StartResync = 0x10F058D0;       // thiscall(resync; session) ret 4
@@ -5044,7 +5428,9 @@ public static class SharedTurnsPatcher {
 	static void ApplyDesyncFixes(Asm s, uint log) {
 		ExpectBytes(SaveScreenLocaleCategory, 0x6A, 0x00, 0xE8);
 		PutBytes(SaveScreenLocaleCategory + 1, new byte[] { 0x05 });
-		RedirectCall(FrameUpdateCall, MultiplayerUpdate, Sym("FramePin", EmitFramePin(s)));
+		ReserveDataDword(DesyncLogLastDword);
+		ExpectBytes(SessionCheckAt, 0x83, 0xEC, 0x34, 0x53, 0x8B, 0xD9);
+		PutJmp(SessionCheckAt, Sym("SessionPin", EmitSessionPin(s)), 6);
 		ExpectBytes(CampaignTick, 0xB8, 0x90, 0x50, 0x00, 0x00, 0xE8, 0x06, 0x83, 0xDF, 0x00);
 		PutJmp(CampaignTick, Sym("TickPin", EmitTickPin(s)), 10);
 		ExpectBytes(BattleTickAt, 0xFF, 0x74, 0x24, 0x08, 0x8B, 0x4C, 0x24, 0x10);
