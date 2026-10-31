@@ -84,7 +84,8 @@ $hooks = @(
 	@(0x1110ADBD, 'hud new ui'), @(0x111DA3B6, 'hud poll'), @(0x11076A70, 'hud shade'), @(0x10605176, 'retreat view'),
 	@(0x1125463B, 'disband own 1'), @(0x11245849, 'disband own 2'), @(0x11245B29, 'disband own 3'), @(0x111EDD85, 'disband own 4'),
 	@(0x105B60F1, 'pop apply'), @(0x107AF109, 'node guard 1a'), @(0x107AF941, 'node guard 1b'), @(0x107B06C5, 'node guard 2a'),
-	@(0x107B0EED, 'node guard 2b'), @(0x107B1CDF, 'node guard 3a'), @(0x107B2506, 'node guard 3b'))
+	@(0x107B0EED, 'node guard 2b'), @(0x107B1CDF, 'node guard 3a'), @(0x107B2506, 'node guard 3b'), @(0x109EE790, 'member events'),
+	@(0x105CBEE0, 'dilemma hold'))
 # the desync fixes: this mod's on the original, the 8-player mod's own (in .s2mp) on top of it; the FP pin per frame
 # sits at the session update 10EF9A20 in this mod (since build 0.26), at the frame call 100B190C in the 8-player mod v1.13
 $desync = @(
@@ -124,10 +125,10 @@ $endTurn = Mem 0x1111E8BF 12
 "end turn faction   : {0}" -f (Hex $endTurn)
 if ((Hex $endTurn) -ne '8B 81 B0 00 00 00 90 90 90 90 90 90') { $ok = $false }
 # the mod's data from DataFloor 11CB1C00 (group state, log flags, pathfinder state, the save's group, the attack
-# table, the top display's state, the crash log, the node guard's count; standalone also the DESYNC lines' rate limit;
-# above the 8-player mod's, which ends at 11CB1910 in v1.11 / v1.12 and 11CB1964 in v1.13): mapped, inside .data, zero
-$floor = 0x11CB1C00; $need = 0x2AC
-if (-not $on8p) { $need = 0x2BC }
+# table, the top display's state, the crash log, the node guard's count, the DESYNC lines' rate limit (used by
+# standalone builds only), the held dilemmas (since build 0.26); above the 8-player mod's, which ends at 11CB1910 in
+# v1.11 / v1.12 and 11CB1964 in v1.13): mapped, inside .data, zero
+$floor = 0x11CB1C00; $need = 0x2E0
 $dataEnd = [int64]$secs['.data'].Va + $secs['.data'].Size
 $data = Mem $floor $need
 $nonzero = @($data | Where-Object { $_ -ne 0 }).Count

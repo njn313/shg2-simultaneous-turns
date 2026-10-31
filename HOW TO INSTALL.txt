@@ -35,10 +35,10 @@ INSTALL
        powershell -ExecutionPolicy Bypass -File install.ps1 -GamePath "D:\...\Total War SHOGUN 2"
 5. At the end it prints the SHA-256 hash of empire.retail.dll. Compare it with the host.
    For this build it must start with:
-     9999B6D6   (hybrid, without the 8-player mod)
-     BBBCFA5C   (hybrid, with the 8-player co-op mod v1.13)
-     8ABE1EF8   (simultaneous, without the 8-player mod)
-     5C24247B   (simultaneous, with the 8-player co-op mod v1.13)
+     D444C5E1   (hybrid, without the 8-player mod)
+     D1F625F0   (hybrid, with the 8-player co-op mod v1.13)
+     F66B5E19   (simultaneous, without the 8-player mod)
+     BE4F5DAC   (simultaneous, with the 8-player co-op mod v1.13)
    (With another version of the 8-player mod it is different: everyone just needs the same.)
 6. Start Shogun 2 from Steam as usual and join or host a multiplayer campaign.
 
